@@ -1,0 +1,299 @@
+// =========================================================================
+// GOOGLE TASKS SYNC PLUGIN (Side Panel Edition)
+// =========================================================================
+
+let config = {};
+
+// Load config safely from host storage
+function loadConfigSync() {
+  try {
+    const stored = localStorage.getItem('google_tasks_sync_config');
+    return stored ? JSON.parse(stored) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+// Initial load
+config = loadConfigSync();
+
+let iframeSource = null;
+let iframeOrigin = '*';
+
+// Listen for config messages from the Side Panel iframe
+window.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'GTASKS_SAVE_CONFIG') {
+    config = event.data.config;
+    localStorage.setItem('google_tasks_sync_config', JSON.stringify(config));
+  } else if (event.data && event.data.type === 'GTASKS_GET_CONFIG') {
+    if (event.source) {
+      iframeSource = event.source;
+      iframeOrigin = event.origin || '*';
+      (async () => {
+        let spProjects = [];
+        let hostLogs = [];
+        try {
+          if (typeof PluginAPI !== 'undefined') {
+            hostLogs.push('PluginAPI is defined in host');
+            let rawProjects = [];
+            if (PluginAPI.getAllProjects) {
+              hostLogs.push('PluginAPI.getAllProjects exists');
+              rawProjects = await PluginAPI.getAllProjects();
+              hostLogs.push('getAllProjects returned type: ' + typeof rawProjects + ', isArray: ' + Array.isArray(rawProjects));
+            } else if (PluginAPI.getAppState) {
+              hostLogs.push('PluginAPI.getAppState exists');
+              const state = await PluginAPI.getAppState();
+              if (state && state.project && state.project.entities) {
+                rawProjects = Object.values(state.project.entities);
+                hostLogs.push('getAppState projects found: ' + rawProjects.length);
+              }
+            } else {
+              hostLogs.push('No known project API found on PluginAPI');
+            }
+            // Map to simple objects to avoid DataCloneError in postMessage
+            if (rawProjects && Array.isArray(rawProjects)) {
+              hostLogs.push('rawProjects length: ' + rawProjects.length);
+              spProjects = rawProjects.map(p => ({ id: p.id, title: p.title }));
+            }
+          } else {
+            hostLogs.push('PluginAPI is UNDEFINED in host!');
+          }
+        } catch (e) { 
+          hostLogs.push('Error fetching SP projects in host: ' + e.message); 
+        }
+        
+        event.source.postMessage({ 
+          type: 'GTASKS_CONFIG_DATA', 
+          config: config, 
+          spProjects: spProjects,
+          hostLogs: hostLogs
+        }, '*');
+      })();
+    }
+  }
+});
+
+async function getPluginConfig() {
+  // Always return from in-memory config updated by localStorage or iframe
+  return config;
+}
+
+async function refreshAccessToken() {
+  const currentConfig = await getPluginConfig();
+  if (!currentConfig || !currentConfig.refreshToken || !currentConfig.clientId || !currentConfig.clientSecret) return false;
+
+  if (currentConfig.tokenExpiry && Date.now() < currentConfig.tokenExpiry - 60000) {
+    return true; // Token is still valid
+  }
+
+  try {
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `client_id=${currentConfig.clientId}&client_secret=${currentConfig.clientSecret}&refresh_token=${currentConfig.refreshToken}&grant_type=refresh_token`
+    });
+    
+    const data = await res.json();
+    if (data && data.access_token) {
+      currentConfig.accessToken = data.access_token;
+      currentConfig.tokenExpiry = Date.now() + (data.expires_in * 1000);
+      config = currentConfig;
+      localStorage.setItem('google_tasks_sync_config', JSON.stringify(config));
+      return true;
+    }
+    return false;
+  } catch (e) {
+    console.error('Failed to refresh token', e);
+    return false;
+  }
+}
+
+// --- ID Encoding Helpers ---
+const ZW_PREFIX = '\u200D\u200D\u200D';
+const ZW_SUFFIX = '\u200D\u200D\u200D';
+
+function encodeId(idStr) {
+  return Array.from(idStr).map(c => 
+    c.charCodeAt(0).toString(2).padStart(8, '0').split('').map(b => b === '1' ? '\u200C' : '\u200B').join('')
+  ).join('');
+}
+
+function decodeId(encodedStr) {
+  const binary = Array.from(encodedStr).map(c => c === '\u200C' ? '1' : '0').join('');
+  let str = '';
+  for (let i = 0; i < binary.length; i += 8) {
+    str += String.fromCharCode(parseInt(binary.slice(i, i+8), 2));
+  }
+  return str;
+}
+
+function embedId(title, idStr) {
+  return title + ZW_PREFIX + encodeId(idStr) + ZW_SUFFIX;
+}
+
+function extractId(title) {
+  if (!title) return null;
+  const match = title.match(new RegExp(ZW_PREFIX + '([\\u200B\\u200C]+)' + ZW_SUFFIX));
+  if (match) return decodeId(match[1]);
+  return null;
+}
+
+// --- Sync Logic ---
+async function runSync() {
+  try {
+    const hasToken = await refreshAccessToken();
+    if (!hasToken) {
+      PluginAPI.showSnack({ msg: 'Google Tasks Sync: Missing authentication', type: 'ERROR' });
+      return;
+    }
+
+    const config = await getPluginConfig();
+    const accessToken = config.accessToken;
+    
+    const mappings = config.mappings || [];
+    if (mappings.length === 0) {
+      return; // No mappings setup
+    }
+
+    const spTasks = await PluginAPI.getTasks();
+    let importedCount = 0;
+    let completedCount = 0;
+    
+    for (const mapping of mappings) {
+      if (!mapping.googleListId || !mapping.spProjectId) continue;
+
+      let items = [];
+      let pageToken = '';
+      
+      do {
+        const url = `https://tasks.googleapis.com/tasks/v1/lists/${mapping.googleListId}/tasks?showCompleted=false${pageToken ? '&pageToken=' + pageToken : ''}`;
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: { 'Authorization': `Bearer ${accessToken}` }
+        });
+
+        const data = await res.json();
+        if (data && data.items) {
+          items = items.concat(data.items);
+        }
+        pageToken = data ? data.nextPageToken : null;
+      } while (pageToken);
+
+      // 1. Import new tasks from Google
+      for (const item of items) {
+        const issueIdStr = `gtask_${mapping.googleListId}_${item.id}`;
+        const exists = spTasks.find(t => 
+           (t.issueId === issueIdStr) || 
+           (extractId(t.title) === issueIdStr)
+        );
+
+        if (!exists) {
+          let taskNotes = item.notes || '';
+          
+          if (item.links && item.links.length > 0) {
+            if (taskNotes.trim().length > 0) taskNotes += '\\n\\n';
+            taskNotes += '--- Links ---\\n';
+            item.links.forEach(link => {
+              taskNotes += `- [${link.description || link.type}](${link.link})\\n`;
+            });
+          }
+
+          await PluginAPI.addTask({
+            title: embedId(item.title, issueIdStr),
+            projectId: mapping.spProjectId,
+            notes: taskNotes.trim()
+          });
+          importedCount++;
+        }
+      }
+
+      // 2. Mark tasks complete in SP if they were completed in Google Tasks
+      for (const t of spTasks) {
+        if (t.isDone) continue;
+        
+        const tIssueId = extractId(t.title);
+        if (tIssueId && tIssueId.startsWith(`gtask_${mapping.googleListId}_`)) {
+          const stillActive = items.find(item => `gtask_${mapping.googleListId}_${item.id}` === tIssueId);
+          if (!stillActive) {
+            await PluginAPI.updateTask(t.id, { isDone: true });
+            PluginAPI.showSnack({ msg: `Task completed via Google Tasks sync`, type: 'SUCCESS' });
+            completedCount++;
+          }
+        }
+      }
+    }
+    
+    if (iframeSource) {
+      iframeSource.postMessage({ 
+        type: 'GTASKS_SYNC_RESULT', 
+        message: `Sync complete: ${importedCount} tasks imported, ${completedCount} marked complete.` 
+      }, iframeOrigin);
+    }
+  } catch (e) {
+    console.error('Error during background Google Tasks sync', e);
+    if (iframeSource) {
+      iframeSource.postMessage({ 
+        type: 'GTASKS_SYNC_RESULT', 
+        message: `Sync failed: ${e.message}` 
+      }, iframeOrigin);
+    }
+  }
+}
+
+// Register Hooks and Timers
+PluginAPI.registerHook(PluginAPI.Hooks.TASK_COMPLETE, async (payload) => {
+  const hasToken = await refreshAccessToken();
+  if (!hasToken) return;
+
+  const task = payload.task;
+  if (!task) return;
+
+  let issueIdStr = extractId(task.title);
+
+  if (issueIdStr && issueIdStr.startsWith('gtask_')) {
+    const parts = issueIdStr.split('_');
+    const googleListId = parts[1];
+    const googleTaskId = parts[2];
+
+    try {
+      const currentConfig = await getPluginConfig();
+      await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${googleListId}/tasks/${googleTaskId}`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${currentConfig.accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ status: 'completed' })
+      });
+      PluginAPI.showSnack({ msg: 'Google Task marked completed!', type: 'SUCCESS' });
+    } catch (e) {
+      console.error('Failed to update Google Task', e);
+    }
+  }
+});
+
+let lastSyncTime = 0;
+let lastProcessedManualRequest = 0;
+
+setInterval(async () => {
+  const currentConfig = await getPluginConfig();
+  const freqMinutes = currentConfig.syncFrequency || 1;
+  const freqMs = freqMinutes * 60 * 1000;
+  const now = Date.now();
+
+  const manualRequest = currentConfig.lastManualSyncRequest || 0;
+  const shouldSyncManual = manualRequest > lastProcessedManualRequest;
+  const shouldSyncAuto = now - lastSyncTime >= freqMs;
+
+  if (shouldSyncManual || shouldSyncAuto) {
+    if (shouldSyncManual) {
+      lastProcessedManualRequest = manualRequest;
+    }
+    lastSyncTime = now;
+    await runSync();
+  }
+}, 5000); // Check every 5 seconds for manual requests or timer expiration
+
+setTimeout(runSync, 5000);
+
+console.log('Google Tasks Sync plugin loaded!');

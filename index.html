@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Google Tasks Sync Configuration</title>
+    <style>
+      body {
+        padding: var(--s3);
+        font-family: Roboto, 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        color: var(--text-color);
+        background-color: var(--bg);
+      }
+      h2 {
+        margin-top: 0;
+        font-size: 1.2rem;
+        margin-bottom: var(--s2);
+      }
+      .card {
+        background: var(--card-bg);
+        border-radius: var(--card-border-radius);
+        padding: var(--s2);
+        box-shadow: var(--whiteframe-shadow-2dp);
+        margin-bottom: var(--s3);
+      }
+      .form-group {
+        margin-bottom: var(--s2);
+      }
+      label {
+        display: block;
+        margin-bottom: var(--s1);
+        font-weight: 500;
+      }
+      input[type="text"], input[type="number"] {
+        width: 100%;
+        padding: 8px;
+        box-sizing: border-box;
+        border: 1px solid var(--divider-color);
+        border-radius: 4px;
+        background: var(--bg);
+        color: var(--text-color);
+      }
+      button {
+        background-color: var(--c-primary);
+        color: var(--c-primary-contrast);
+        border: none;
+        padding: 8px 16px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-weight: 500;
+        box-shadow: var(--whiteframe-shadow-1dp);
+        margin-top: 8px;
+      }
+      button:hover {
+        background-color: var(--c-primary-dark);
+      }
+      button.secondary {
+        background-color: transparent;
+        color: var(--c-primary);
+        border: 1px solid var(--c-primary);
+        box-shadow: none;
+      }
+      button.secondary:hover {
+        background-color: rgba(0, 0, 0, 0.05);
+      }
+      button.action {
+        background-color: var(--c-accent);
+        color: var(--c-accent-contrast);
+        width: 100%;
+        font-size: 1.1em;
+        padding: 12px;
+      }
+      button.action:hover {
+        background-color: var(--c-accent-dark);
+      }
+      .mapping-row {
+        display: flex;
+        gap: var(--s2);
+        margin-bottom: var(--s2);
+        align-items: center;
+      }
+      select {
+        flex: 1;
+        padding: 8px;
+        border: 1px solid var(--divider-color);
+        border-radius: 4px;
+        background: var(--bg);
+        color: var(--text-color);
+      }
+      .remove-btn {
+        background-color: var(--c-warn);
+        color: var(--c-warn-contrast);
+        padding: 8px;
+        margin-top: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <button id="syncNowBtn" class="action" style="width: 100%; margin-bottom: 4px;">🔄 Sync Google Tasks Now</button>
+      <div id="syncStatusText" style="font-size: 0.9em; color: var(--c-accent); text-align: center;"></div>
+    </div>
+
+    <div class="card">
+      <h2>General Settings</h2>
+      <div class="form-group">
+        <label>Auto-Sync Frequency (minutes)</label>
+        <input type="number" id="syncFrequency" value="1" min="1" max="60" />
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Google API Credentials</h2>
+      
+      <details style="margin-bottom: var(--s2); font-size: 0.9em; background: rgba(0,0,0,0.05); padding: var(--s2); border-radius: 4px;">
+        <summary style="cursor: pointer; font-weight: 500; color: var(--c-primary);">How to get these credentials?</summary>
+        <div style="margin-top: var(--s2); line-height: 1.4;">
+          <strong>Step 1: Get Client ID & Secret</strong>
+          <ol style="margin-top: 4px; padding-left: 20px;">
+            <li>Go to the <a href="https://console.cloud.google.com/" target="_blank" style="color: var(--c-primary);">Google Cloud Console</a>.</li>
+            <li>Create a new project (or select an existing one).</li>
+            <li>Enable the <strong>Google Tasks API</strong> in "APIs & Services".</li>
+            <li>Go to "Credentials", click "Create Credentials" > "OAuth client ID".</li>
+            <li>Select <strong>Web application</strong>.</li>
+            <li>Under "Authorized redirect URIs", add: <code>https://developers.google.com/oauthplayground</code></li>
+            <li>Click Create. Copy the <strong>Client ID</strong> and <strong>Client Secret</strong>.</li>
+          </ol>
+          <strong>Step 2: Get Refresh Token</strong>
+          <ol style="margin-top: 4px; padding-left: 20px;">
+            <li>Go to the <a href="https://developers.google.com/oauthplayground/" target="_blank" style="color: var(--c-primary);">Google OAuth 2.0 Playground</a>.</li>
+            <li>Click the Gear Icon (Settings) in the top right. Check <strong>"Use your own OAuth credentials"</strong> and paste your Client ID and Secret.</li>
+            <li>In the left panel (Step 1), scroll down to "Tasks API v1", expand it, and check <code>https://www.googleapis.com/auth/tasks</code>. Click "Authorize APIs".</li>
+            <li>(Step 2) Click <strong>"Exchange authorization code for tokens"</strong>.</li>
+            <li>Copy the <strong>Refresh token</strong> and paste it below!</li>
+          </ol>
+        </div>
+      </details>
+
+      <div class="form-group">
+        <label>Client ID</label>
+        <input type="password" id="clientId" placeholder="Enter Google Client ID" />
+      </div>
+      <div class="form-group">
+        <label>Client Secret</label>
+        <input type="password" id="clientSecret" placeholder="Enter Google Client Secret" />
+      </div>
+      <div class="form-group">
+        <label>Refresh Token (from OAuth 2.0 Playground)</label>
+        <input type="password" id="refreshToken" placeholder="Enter Google Refresh Token" />
+      </div>
+      <button id="saveAuthBtn">Save Credentials & Connect</button>
+      <div id="authStatus" style="margin-top: var(--s1); font-size: 0.9em; color: var(--c-accent);"></div>
+    </div>
+
+    <div class="card">
+      <h2>List Mappings</h2>
+      <p style="font-size: 0.9em; margin-top: 0;">Map a Google Tasks List to a Super Productivity Project.</p>
+      
+      <div id="mappingsContainer"></div>
+      
+      <div style="display: flex; justify-content: space-between; margin-top: var(--s2);">
+        <button id="addMappingBtn" class="secondary" style="margin-top: 0;">Add Mapping</button>
+        <button id="saveMappingsBtn" style="margin-top: 0;">Save Mappings</button>
+      </div>
+    </div>
+
+    <script>
+      let config = {};
+      let spProjects = [];
+      let googleLists = [];
+      let debugLogs = [];
+      
+      function logDebug(msg) {
+        const time = new Date().toISOString();
+        const line = `[${time}] ${msg}`;
+        console.log(line);
+        debugLogs.push(line);
+      }
+      
+      const STORAGE_KEY = 'google_tasks_sync_config';
+
+      async function loadConfig() {
+        return new Promise((resolve) => {
+          let resolved = false;
+          
+          const fallback = () => {
+            if (resolved) return;
+            resolved = true;
+            try {
+              const stored = localStorage.getItem(STORAGE_KEY);
+              resolve(stored ? JSON.parse(stored) : {});
+            } catch (e) { resolve({}); }
+          };
+          
+          const timeout = setTimeout(fallback, 1000); // 1s fallback to localStorage
+          
+          const listener = (event) => {
+            if (event.data && event.data.type === 'GTASKS_SYNC_RESULT') {
+              const statusEl = document.getElementById('syncStatusText');
+              if (statusEl) {
+                statusEl.textContent = event.data.message;
+                // clear after 10 seconds
+                setTimeout(() => {
+                  if (statusEl.textContent === event.data.message) {
+                    statusEl.textContent = '';
+                  }
+                }, 10000);
+              }
+              return;
+            }
+
+            if (event.data && event.data.type === 'GTASKS_CONFIG_DATA') {
+              if (resolved) return;
+              resolved = true;
+              clearTimeout(timeout);
+              window.removeEventListener('message', listener);
+              if (event.data.hostLogs && event.data.hostLogs.length > 0) {
+                event.data.hostLogs.forEach(log => logDebug('[HOST] ' + log));
+              }
+              if (event.data.spProjects) {
+                spProjects = event.data.spProjects;
+              }
+              resolve(event.data.config || {});
+            }
+          };
+          window.addEventListener('message', listener);
+          try {
+            window.parent.postMessage({ type: 'GTASKS_GET_CONFIG' }, '*');
+          } catch (e) {
+            logDebug('postMessage error: ' + e);
+            fallback();
+          }
+        });
+      }
+
+      async function saveConfig() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+        } catch(e) { logDebug('localStorage set error: ' + e); }
+        try {
+          window.parent.postMessage({ type: 'GTASKS_SAVE_CONFIG', config: config }, '*');
+        } catch (e) {
+          logDebug('postMessage save error: ' + e);
+        }
+      }
+
+      async function init() {
+        // Add Download Log Button dynamically first so it's always available
+        const logContainer = document.createElement('div');
+        logContainer.style.marginTop = '15px';
+        
+        const logBtn = document.createElement('button');
+        logBtn.textContent = 'View Debug Log';
+        logBtn.className = 'button';
+        logBtn.style.backgroundColor = '#ff4081';
+        
+        const logOutput = document.createElement('pre');
+        logOutput.style.display = 'none';
+        logOutput.style.fontSize = '10px';
+        logOutput.style.maxHeight = '200px';
+        logOutput.style.overflowY = 'auto';
+        logOutput.style.background = 'rgba(0,0,0,0.1)';
+        logOutput.style.padding = '8px';
+        logOutput.style.marginTop = '8px';
+        
+        logBtn.onclick = () => {
+          logOutput.textContent = debugLogs.join('\n');
+          logOutput.style.display = logOutput.style.display === 'none' ? 'block' : 'none';
+        };
+        
+        logContainer.appendChild(logBtn);
+        logContainer.appendChild(logOutput);
+        document.body.appendChild(logContainer);
+
+        logDebug('UI Initializing');
+        
+        try {
+          config = await loadConfig();
+          
+          document.getElementById('clientId').value = config.clientId || '';
+          document.getElementById('clientSecret').value = config.clientSecret || '';
+          document.getElementById('refreshToken').value = config.refreshToken || '';
+          document.getElementById('syncFrequency').value = config.syncFrequency || 1;
+          
+          if (config.refreshToken) {
+            if (!config.accessToken || !config.tokenExpiry || Date.now() > (config.tokenExpiry - 60000)) {
+              await authenticateWithRefreshToken();
+            } else {
+              document.getElementById('authStatus').textContent = 'Status: Authenticated \u2714\uFE0F';
+              await fetchGoogleLists();
+              renderMappings();
+            }
+          } else {
+            document.getElementById('authStatus').textContent = 'Status: Not Authenticated';
+          }
+          
+          logDebug(`Loaded ${spProjects.length} SP projects from host`);
+          // Redraw mappings in case spProjects just loaded
+          if (config.accessToken) renderMappings();
+        } catch (e) {
+          logDebug('Init error: ' + e);
+        }
+
+        // Attach all Event Listeners
+        try {
+          document.getElementById('saveAuthBtn').addEventListener('click', async () => {
+            logDebug('Saving auth credentials...');
+            config.clientId = document.getElementById('clientId').value.trim();
+            config.clientSecret = document.getElementById('clientSecret').value.trim();
+            config.refreshToken = document.getElementById('refreshToken').value.trim();
+            config.syncFrequency = parseInt(document.getElementById('syncFrequency').value) || 1;
+            
+            await saveConfig();
+            if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Credentials saved!', type: 'SUCCESS' });
+            
+            if (config.refreshToken) {
+              await authenticateWithRefreshToken();
+            }
+          });
+
+          document.getElementById('syncNowBtn').addEventListener('click', async () => {
+            logDebug('Manual Sync requested');
+            document.getElementById('syncStatusText').textContent = 'Syncing...';
+            if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Manual Sync triggered (see background process)', type: 'INFO' });
+            config.lastManualSyncRequest = Date.now();
+            await saveConfig();
+          });
+
+          document.getElementById('addMappingBtn').addEventListener('click', () => {
+            if (!config.mappings) config.mappings = [];
+            config.mappings.push({ googleListId: '', spProjectId: '' });
+            renderMappings();
+          });
+
+          document.getElementById('saveMappingsBtn').addEventListener('click', async () => {
+            if (!config.mappings) config.mappings = [];
+            config.mappings = config.mappings.filter(m => m.googleListId && m.spProjectId);
+            await saveConfig();
+            if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Mappings saved!', type: 'SUCCESS' });
+            logDebug('Mappings saved: ' + JSON.stringify(config.mappings));
+          });
+        } catch(e) {
+          logDebug('Event Listener attachment error: ' + e);
+        }
+      }
+
+      async function authenticateWithRefreshToken() {
+        document.getElementById('authStatus').textContent = 'Status: Authenticating...';
+        logDebug('Exchanging Refresh Token for Access Token...');
+        try {
+          const res = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `client_id=${config.clientId}&client_secret=${config.clientSecret}&refresh_token=${config.refreshToken}&grant_type=refresh_token`
+          });
+          const data = await res.json();
+          if (data.access_token) {
+            logDebug('Successfully obtained access token');
+            config.accessToken = data.access_token;
+            config.tokenExpiry = Date.now() + (data.expires_in * 1000);
+            
+            await saveConfig();
+            
+            document.getElementById('authStatus').textContent = 'Status: Authenticated \u2714\uFE0F';
+            await fetchGoogleLists();
+            renderMappings();
+          } else {
+            throw new Error(data.error_description || 'No access token returned');
+          }
+        } catch (e) {
+          logDebug('Auth error: ' + e);
+          document.getElementById('authStatus').textContent = 'Status: Failed to connect. Check credentials.';
+        }
+      }
+
+      async function fetchGoogleLists() {
+        logDebug('Fetching Google Tasks lists...');
+        try {
+          const res = await fetch('https://tasks.googleapis.com/tasks/v1/users/@me/lists', {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${config.accessToken}` }
+          });
+          const data = await res.json();
+          if (data && data.items) {
+            googleLists = data.items;
+            logDebug(`Fetched ${googleLists.length} Google lists`);
+          }
+        } catch (e) {
+          logDebug('Fetch Google Lists error: ' + e);
+          document.getElementById('authStatus').textContent = 'Status: Token Expired or Invalid. Please Re-Authenticate.';
+        }
+      }
+
+
+
+      function renderMappings() {
+        const container = document.getElementById('mappingsContainer');
+        container.innerHTML = '';
+        
+        if (!config.mappings) config.mappings = [];
+        
+        config.mappings.forEach((mapping, index) => {
+          const row = document.createElement('div');
+          row.className = 'mapping-row';
+          
+          const googleSelect = document.createElement('select');
+          googleSelect.innerHTML = `<option value="">-- Select Google List --</option>` + 
+            googleLists.map(l => `<option value="${l.id}" ${mapping.googleListId === l.id ? 'selected' : ''}>${l.title}</option>`).join('');
+          googleSelect.onchange = (e) => { config.mappings[index].googleListId = e.target.value; };
+          
+          const spSelect = document.createElement('select');
+          spSelect.innerHTML = `<option value="">-- Select SP Project --</option>` + 
+            spProjects.map(p => `<option value="${p.id}" ${mapping.spProjectId === p.id ? 'selected' : ''}>${p.title}</option>`).join('');
+          spSelect.onchange = (e) => { config.mappings[index].spProjectId = e.target.value; };
+          
+          const removeBtn = document.createElement('button');
+          removeBtn.className = 'remove-btn';
+          removeBtn.innerHTML = 'X';
+          removeBtn.onclick = () => {
+            config.mappings.splice(index, 1);
+            renderMappings();
+          };
+          
+          row.appendChild(googleSelect);
+          row.appendChild(spSelect);
+          row.appendChild(removeBtn);
+          container.appendChild(row);
+        });
+      }
+
+      init();
+    </script>
+  </body>
+</html>
