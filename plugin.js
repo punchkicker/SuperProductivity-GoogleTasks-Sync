@@ -213,15 +213,23 @@ async function runSync() {
             } catch (err) {
               console.error('Failed to complete task in Google Tasks', err);
             }
-          } else if (item.due) {
-            // Task is active in both: check if dueDay needs updating
-            const dueDayStr = item.due.substring(0, 10);
-            if (matchingTask.dueDay !== dueDayStr) {
-              const adjustedDue = item.due.replace('T00:00:00.000Z', 'T12:00:00.000Z').replace('T00:00:00Z', 'T12:00:00Z');
-              await PluginAPI.updateTask(matchingTask.id, {
-                dueDay: dueDayStr,
-                plannedAt: new Date(adjustedDue).getTime()
-              });
+          } else if (item.due && (config.dateSyncField !== 'none')) {
+            const targetDateField = config.dateSyncField || 'dueDay';
+            const dateStr = item.due.substring(0, 10);
+            const adjustedDue = item.due.replace('T00:00:00.000Z', 'T12:00:00.000Z').replace('T00:00:00Z', 'T12:00:00Z');
+            const timestamp = new Date(adjustedDue).getTime();
+            const updates = {};
+
+            if ((targetDateField === 'dueDay' || targetDateField === 'both') && matchingTask.dueDay !== dateStr) {
+              updates.dueDay = dateStr;
+              updates.plannedAt = timestamp;
+            }
+            if ((targetDateField === 'deadlineDay' || targetDateField === 'both') && matchingTask.deadlineDay !== dateStr) {
+              updates.deadlineDay = dateStr;
+            }
+
+            if (Object.keys(updates).length > 0) {
+              await PluginAPI.updateTask(matchingTask.id, updates);
             }
           }
         } else {
@@ -242,15 +250,50 @@ async function runSync() {
             notes: taskNotes.trim()
           };
 
+          const targetDateField = config.dateSyncField || 'dueDay';
+          let dateStr = null;
+          let timestamp = null;
+
           if (item.due) {
-            const dueDayStr = item.due.substring(0, 10);
+            dateStr = item.due.substring(0, 10);
             const adjustedDue = item.due.replace('T00:00:00.000Z', 'T12:00:00.000Z').replace('T00:00:00Z', 'T12:00:00Z');
-            taskPayload.dueDay = dueDayStr;
-            taskPayload.plannedAt = new Date(adjustedDue).getTime();
+            timestamp = new Date(adjustedDue).getTime();
+          } else if (config.defaultToToday) {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            dateStr = `${year}-${month}-${day}`;
+            timestamp = new Date(`${dateStr}T12:00:00`).getTime();
           }
 
-          await PluginAPI.addTask(taskPayload);
+          if (dateStr && targetDateField !== 'none') {
+            if (targetDateField === 'dueDay' || targetDateField === 'both') {
+              taskPayload.dueDay = dateStr;
+              taskPayload.plannedAt = timestamp;
+            }
+            if (targetDateField === 'deadlineDay' || targetDateField === 'both') {
+              taskPayload.deadlineDay = dateStr;
+            }
+          }
+
+          const res = await PluginAPI.addTask(taskPayload);
           importedCount++;
+
+          if (taskPayload.deadlineDay) {
+            let newTaskId = (typeof res === 'string') ? res : (res && res.id ? res.id : null);
+            if (!newTaskId) {
+              const freshTasks = await PluginAPI.getTasks();
+              const createdTask = freshTasks.find(t => 
+                (t.issueId === issueIdStr) || 
+                (extractId(t.title) === issueIdStr)
+              );
+              if (createdTask) newTaskId = createdTask.id;
+            }
+            if (newTaskId) {
+              await PluginAPI.updateTask(newTaskId, { deadlineDay: taskPayload.deadlineDay });
+            }
+          }
         }
       }
 

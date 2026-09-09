@@ -44,6 +44,9 @@ To use this plugin, you must configure it with a Google API Client ID, Client Se
 
 ## Features
 
+- **Date Sync Attribute**: Choose whether to sync Google Tasks due dates to Super Productivity's **Scheduled Date** (`dueDay`, default), **Deadline Date** (`deadlineDay`), **Both**, or **None**.
+- **Default to Today Option**: Optionally set newly imported tasks without a deadline in Google Tasks to "Today".
+- **Two-Way Completion Sync**: Tasks marked complete in Google Tasks or Super Productivity (including on mobile apps synced via cloud) are kept in sync across both platforms.
 - **Auto-Sync Frequency**: Configure how often the plugin syncs in the background (default is every 1 minute).
 - **Manual Sync**: Click the large "Sync Google Tasks Now" button in the side panel to force an immediate sync.
 - **Dynamic Mappings**: Map specific Google Tasks Lists to specific Super Productivity Projects using intuitive dropdown menus.
