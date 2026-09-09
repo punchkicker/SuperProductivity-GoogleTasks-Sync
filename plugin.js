@@ -23,7 +23,7 @@ let iframeOrigin = '*';
 // Listen for config messages from the Side Panel iframe
 window.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'GTASKS_SAVE_CONFIG') {
-    config = event.data.config;
+    config = { ...config, ...event.data.config };
     localStorage.setItem('google_tasks_sync_config', JSON.stringify(config));
   } else if (event.data && event.data.type === 'GTASKS_GET_CONFIG') {
     if (event.source) {
@@ -138,8 +138,54 @@ function extractId(title) {
   return null;
 }
 
+function getSyncedDates() {
+  try {
+    const s = localStorage.getItem('google_tasks_synced_dates');
+    return s ? JSON.parse(s) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveSyncedDates(dates) {
+  try {
+    localStorage.setItem('google_tasks_synced_dates', JSON.stringify(dates));
+  } catch (e) {
+    console.error('Failed to save synced dates', e);
+  }
+}
+
+function getSpDate(task, targetDateField) {
+  if (!task) return null;
+  if (targetDateField === 'deadlineDay') {
+    return task.deadlineDay || null;
+  }
+  // When rescheduling in Super Productivity, the UI updates plannedAt!
+  if (task.plannedAt) {
+    const d = new Date(task.plannedAt);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+  if (task.dueDay) {
+    return task.dueDay;
+  }
+  if (targetDateField === 'both' && task.deadlineDay) {
+    return task.deadlineDay;
+  }
+  return null;
+}
+
 // --- Sync Logic ---
+let isSyncing = false;
+
 async function runSync() {
+  if (isSyncing) {
+    console.log('Google Tasks Sync already in progress, skipping duplicate call.');
+    return;
+  }
+  isSyncing = true;
   try {
     const hasToken = await refreshAccessToken();
     if (!hasToken) {
@@ -213,23 +259,71 @@ async function runSync() {
             } catch (err) {
               console.error('Failed to complete task in Google Tasks', err);
             }
-          } else if (item.due && (config.dateSyncField !== 'none')) {
+          } else if (config.dateSyncField !== 'none') {
             const targetDateField = config.dateSyncField || 'dueDay';
-            const dateStr = item.due.substring(0, 10);
-            const adjustedDue = item.due.replace('T00:00:00.000Z', 'T12:00:00.000Z').replace('T00:00:00Z', 'T12:00:00Z');
-            const timestamp = new Date(adjustedDue).getTime();
-            const updates = {};
+            const currentSpDate = getSpDate(matchingTask, targetDateField);
+            const gDate = item.due ? item.due.substring(0, 10) : null;
+            const syncedDates = getSyncedDates();
+            const lastSynced = syncedDates[issueIdStr];
 
-            if ((targetDateField === 'dueDay' || targetDateField === 'both') && matchingTask.dueDay !== dateStr) {
-              updates.dueDay = dateStr;
-              updates.plannedAt = timestamp;
-            }
-            if ((targetDateField === 'deadlineDay' || targetDateField === 'both') && matchingTask.deadlineDay !== dateStr) {
-              updates.deadlineDay = dateStr;
-            }
+            if (currentSpDate && lastSynced && currentSpDate !== lastSynced) {
+              // User changed the date in Super Productivity!
+              // SP date wins -> update Google Tasks!
+              try {
+                await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${mapping.googleListId}/tasks/${item.id}`, {
+                  method: 'PATCH',
+                  headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({ due: `${currentSpDate}T00:00:00.000Z` })
+                });
+                syncedDates[issueIdStr] = currentSpDate;
+                saveSyncedDates(syncedDates);
+              } catch (err) {
+                console.error('Failed to update due date in Google Tasks', err);
+              }
+            } else if (gDate && gDate !== lastSynced && gDate !== currentSpDate) {
+              // Date was updated in Google Tasks -> update Super Productivity!
+              const adjustedDue = item.due.replace('T00:00:00.000Z', 'T12:00:00.000Z').replace('T00:00:00Z', 'T12:00:00Z');
+              const timestamp = new Date(adjustedDue).getTime();
+              const updates = {};
 
-            if (Object.keys(updates).length > 0) {
-              await PluginAPI.updateTask(matchingTask.id, updates);
+              if (targetDateField === 'dueDay' || targetDateField === 'both') {
+                updates.dueDay = gDate;
+                updates.plannedAt = timestamp;
+              }
+              if (targetDateField === 'deadlineDay' || targetDateField === 'both') {
+                updates.deadlineDay = gDate;
+              }
+
+              if (Object.keys(updates).length > 0) {
+                await PluginAPI.updateTask(matchingTask.id, updates);
+              }
+              syncedDates[issueIdStr] = gDate;
+              saveSyncedDates(syncedDates);
+            } else if (!lastSynced && currentSpDate && gDate && currentSpDate !== gDate) {
+              // Existing task conflict on first run after upgrade -> SP date wins!
+              try {
+                await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${mapping.googleListId}/tasks/${item.id}`, {
+                  method: 'PATCH',
+                  headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({ due: `${currentSpDate}T00:00:00.000Z` })
+                });
+                syncedDates[issueIdStr] = currentSpDate;
+                saveSyncedDates(syncedDates);
+              } catch (err) {
+                console.error('Failed to update due date in Google Tasks', err);
+              }
+            } else if (gDate) {
+              syncedDates[issueIdStr] = gDate;
+              saveSyncedDates(syncedDates);
+            } else if (currentSpDate) {
+              syncedDates[issueIdStr] = currentSpDate;
+              saveSyncedDates(syncedDates);
             }
           }
         } else {
@@ -268,6 +362,10 @@ async function runSync() {
           }
 
           if (dateStr && targetDateField !== 'none') {
+            const syncedDates = getSyncedDates();
+            syncedDates[issueIdStr] = dateStr;
+            saveSyncedDates(syncedDates);
+
             if (targetDateField === 'dueDay' || targetDateField === 'both') {
               taskPayload.dueDay = dateStr;
               taskPayload.plannedAt = timestamp;
@@ -294,6 +392,16 @@ async function runSync() {
               await PluginAPI.updateTask(newTaskId, { deadlineDay: taskPayload.deadlineDay });
             }
           }
+
+          // Register in allSpTasks to prevent duplicate creation in same or overlapping passes
+          allSpTasks.push({
+            id: (typeof res === 'string') ? res : (res && res.id ? res.id : ('new_' + Date.now())),
+            title: taskPayload.title,
+            issueId: issueIdStr,
+            dueDay: taskPayload.dueDay,
+            deadlineDay: taskPayload.deadlineDay,
+            isDone: false
+          });
         }
       }
 
@@ -313,6 +421,8 @@ async function runSync() {
       }
     }
     
+    localStorage.setItem('google_tasks_sync_config', JSON.stringify(config));
+
     if (iframeSource) {
       iframeSource.postMessage({ 
         type: 'GTASKS_SYNC_RESULT', 
@@ -327,6 +437,8 @@ async function runSync() {
         message: `Sync failed: ${e.message}` 
       }, iframeOrigin);
     }
+  } finally {
+    isSyncing = false;
   }
 }
 
@@ -373,7 +485,7 @@ setInterval(async () => {
 
   const manualRequest = currentConfig.lastManualSyncRequest || 0;
   const shouldSyncManual = manualRequest > lastProcessedManualRequest;
-  const shouldSyncAuto = now - lastSyncTime >= freqMs;
+  const shouldSyncAuto = (lastSyncTime === 0) || (now - lastSyncTime >= freqMs);
 
   if (shouldSyncManual || shouldSyncAuto) {
     if (shouldSyncManual) {
@@ -382,8 +494,6 @@ setInterval(async () => {
     lastSyncTime = now;
     await runSync();
   }
-}, 5000); // Check every 5 seconds for manual requests or timer expiration
-
-setTimeout(runSync, 5000);
+}, 3000);
 
 console.log('Google Tasks Sync plugin loaded!');
