@@ -156,6 +156,15 @@ async function runSync() {
     }
 
     const spTasks = await PluginAPI.getTasks();
+    let archivedTasks = [];
+    try {
+      if (PluginAPI.getArchivedTasks) {
+        archivedTasks = await PluginAPI.getArchivedTasks();
+      }
+    } catch (e) {
+      console.error('Error fetching archived tasks', e);
+    }
+    const allSpTasks = [...(spTasks || []), ...(archivedTasks || [])];
     let importedCount = 0;
     let completedCount = 0;
     
@@ -179,15 +188,44 @@ async function runSync() {
         pageToken = data ? data.nextPageToken : null;
       } while (pageToken);
 
-      // 1. Import new tasks from Google
+      // 1. Process tasks from Google Tasks
       for (const item of items) {
         const issueIdStr = `gtask_${mapping.googleListId}_${item.id}`;
-        const exists = spTasks.find(t => 
+        const matchingTask = allSpTasks.find(t => 
            (t.issueId === issueIdStr) || 
            (extractId(t.title) === issueIdStr)
         );
 
-        if (!exists) {
+        if (matchingTask) {
+          // If task is completed or archived in SP (e.g. from mobile), complete in Google Tasks
+          const isTaskCompletedInSp = matchingTask.isDone || (archivedTasks && archivedTasks.some(a => a.id === matchingTask.id));
+          if (isTaskCompletedInSp) {
+            try {
+              await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${mapping.googleListId}/tasks/${item.id}`, {
+                method: 'PATCH',
+                headers: {
+                  'Authorization': `Bearer ${accessToken}`,
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ status: 'completed' })
+              });
+              completedCount++;
+            } catch (err) {
+              console.error('Failed to complete task in Google Tasks', err);
+            }
+          } else if (item.due) {
+            // Task is active in both: check if dueDay needs updating
+            const dueDayStr = item.due.substring(0, 10);
+            if (matchingTask.dueDay !== dueDayStr) {
+              const adjustedDue = item.due.replace('T00:00:00.000Z', 'T12:00:00.000Z').replace('T00:00:00Z', 'T12:00:00Z');
+              await PluginAPI.updateTask(matchingTask.id, {
+                dueDay: dueDayStr,
+                plannedAt: new Date(adjustedDue).getTime()
+              });
+            }
+          }
+        } else {
+          // New task from Google Tasks
           let taskNotes = item.notes || '';
           
           if (item.links && item.links.length > 0) {
@@ -198,11 +236,20 @@ async function runSync() {
             });
           }
 
-          await PluginAPI.addTask({
+          const taskPayload = {
             title: embedId(item.title, issueIdStr),
             projectId: mapping.spProjectId,
             notes: taskNotes.trim()
-          });
+          };
+
+          if (item.due) {
+            const dueDayStr = item.due.substring(0, 10);
+            const adjustedDue = item.due.replace('T00:00:00.000Z', 'T12:00:00.000Z').replace('T00:00:00Z', 'T12:00:00Z');
+            taskPayload.dueDay = dueDayStr;
+            taskPayload.plannedAt = new Date(adjustedDue).getTime();
+          }
+
+          await PluginAPI.addTask(taskPayload);
           importedCount++;
         }
       }

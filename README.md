@@ -38,7 +38,7 @@ To use this plugin, you must configure it with a Google API Client ID, Client Se
 8. Copy the **Refresh token** from the response payload.
 
 ### Step 4: Add to Super Productivity
-1. Open the plugin's Side Panel in Super Productivity (look for the Checklist icon in the top toolbar).
+1. Open the plugin's Side Panel in Super Productivity (look for the Checklist icon in the right sidebar).
 2. Paste your Client ID, Client Secret, and Refresh Token.
 3. Click **Save Credentials & Connect**.
 
