@@ -234,8 +234,18 @@ async function runSync() {
         pageToken = data ? data.nextPageToken : null;
       } while (pageToken);
 
-      // 1. Process tasks from Google Tasks
-      for (const item of items) {
+      // Index existing SP tasks by their Google Task ID for quick parent lookups
+      const googleIdToSpTask = new Map();
+      for (const t of allSpTasks) {
+        const tIssueId = t.issueId || extractId(t.title);
+        if (tIssueId && tIssueId.startsWith(`gtask_${mapping.googleListId}_`)) {
+          const gId = tIssueId.replace(`gtask_${mapping.googleListId}_`, '');
+          googleIdToSpTask.set(gId, t);
+        }
+      }
+
+      // Helper to process an individual item (used in Pass 1 for parents and Pass 2 for subtasks)
+      const processTaskItem = async (item, parentSpTask = null) => {
         const issueIdStr = `gtask_${mapping.googleListId}_${item.id}`;
         const matchingTask = allSpTasks.find(t => 
            (t.issueId === issueIdStr) || 
@@ -243,6 +253,22 @@ async function runSync() {
         );
 
         if (matchingTask) {
+          // Retroactive subtask linking: If item has a parent in Google Tasks but was previously imported as a root task in SP
+          if (parentSpTask && !matchingTask.parentId) {
+            try {
+              await PluginAPI.updateTask(matchingTask.id, { parentId: parentSpTask.id });
+              matchingTask.parentId = parentSpTask.id;
+              const currentSubTaskIds = Array.isArray(parentSpTask.subTaskIds) ? parentSpTask.subTaskIds : [];
+              if (!currentSubTaskIds.includes(matchingTask.id)) {
+                const updatedSubTaskIds = [...currentSubTaskIds, matchingTask.id];
+                await PluginAPI.updateTask(parentSpTask.id, { subTaskIds: updatedSubTaskIds });
+                parentSpTask.subTaskIds = updatedSubTaskIds;
+              }
+            } catch (err) {
+              console.error('Failed to retroactively link subtask to parent in SP', err);
+            }
+          }
+
           // If task is completed or archived in SP (e.g. from mobile), complete in Google Tasks
           const isTaskCompletedInSp = matchingTask.isDone || (archivedTasks && archivedTasks.some(a => a.id === matchingTask.id));
           if (isTaskCompletedInSp) {
@@ -326,6 +352,11 @@ async function runSync() {
               saveSyncedDates(syncedDates);
             }
           }
+
+          // Register in index if not already present
+          if (!googleIdToSpTask.has(item.id)) {
+            googleIdToSpTask.set(item.id, matchingTask);
+          }
         } else {
           // New task from Google Tasks
           let taskNotes = item.notes || '';
@@ -343,6 +374,10 @@ async function runSync() {
             projectId: mapping.spProjectId,
             notes: taskNotes.trim()
           };
+
+          if (parentSpTask) {
+            taskPayload.parentId = parentSpTask.id;
+          }
 
           const targetDateField = config.dateSyncField || 'dueDay';
           let dateStr = null;
@@ -378,31 +413,65 @@ async function runSync() {
           const res = await PluginAPI.addTask(taskPayload);
           importedCount++;
 
-          if (taskPayload.deadlineDay) {
-            let newTaskId = (typeof res === 'string') ? res : (res && res.id ? res.id : null);
-            if (!newTaskId) {
-              const freshTasks = await PluginAPI.getTasks();
-              const createdTask = freshTasks.find(t => 
-                (t.issueId === issueIdStr) || 
-                (extractId(t.title) === issueIdStr)
-              );
-              if (createdTask) newTaskId = createdTask.id;
-            }
-            if (newTaskId) {
-              await PluginAPI.updateTask(newTaskId, { deadlineDay: taskPayload.deadlineDay });
-            }
+          let createdTaskId = (typeof res === 'string') ? res : (res && res.id ? res.id : null);
+          if (!createdTaskId) {
+            const freshTasks = await PluginAPI.getTasks();
+            const createdTask = freshTasks.find(t => 
+              (t.issueId === issueIdStr) || 
+              (extractId(t.title) === issueIdStr)
+            );
+            if (createdTask) createdTaskId = createdTask.id;
           }
 
-          // Register in allSpTasks to prevent duplicate creation in same or overlapping passes
-          allSpTasks.push({
-            id: (typeof res === 'string') ? res : (res && res.id ? res.id : ('new_' + Date.now())),
+          if (taskPayload.deadlineDay && createdTaskId) {
+            await PluginAPI.updateTask(createdTaskId, { deadlineDay: taskPayload.deadlineDay });
+          }
+
+          const newTaskRecord = {
+            id: createdTaskId || ('new_' + Date.now()),
             title: taskPayload.title,
             issueId: issueIdStr,
             dueDay: taskPayload.dueDay,
             deadlineDay: taskPayload.deadlineDay,
+            parentId: taskPayload.parentId || null,
+            subTaskIds: [],
             isDone: false
-          });
+          };
+
+          // Register in allSpTasks and googleIdToSpTask
+          allSpTasks.push(newTaskRecord);
+          googleIdToSpTask.set(item.id, newTaskRecord);
+
+          if (parentSpTask && createdTaskId) {
+            parentSpTask.subTaskIds = parentSpTask.subTaskIds || [];
+            if (!parentSpTask.subTaskIds.includes(createdTaskId)) {
+              parentSpTask.subTaskIds.push(createdTaskId);
+            }
+          }
         }
+      };
+
+      // Pass 1: Process top-level tasks first (items without parent)
+      const topLevelItems = items.filter(item => !item.parent);
+      for (const item of topLevelItems) {
+        await processTaskItem(item, null);
+      }
+
+      // Pass 2: Process subtasks (items with parent)
+      const subtaskItems = items.filter(item => Boolean(item.parent));
+      for (const item of subtaskItems) {
+        let parentSpTask = googleIdToSpTask.get(item.parent);
+        if (!parentSpTask) {
+          const parentIssueId = `gtask_${mapping.googleListId}_${item.parent}`;
+          parentSpTask = allSpTasks.find(t => 
+            (t.issueId === parentIssueId) || 
+            (extractId(t.title) === parentIssueId)
+          );
+          if (parentSpTask) {
+            googleIdToSpTask.set(item.parent, parentSpTask);
+          }
+        }
+        await processTaskItem(item, parentSpTask || null);
       }
 
       // 2. Mark tasks complete in SP if they were completed in Google Tasks
