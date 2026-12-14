@@ -1,7 +1,7 @@
 {
   "id": "google-tasks-sync",
   "name": "Google Tasks Sync",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Syncs your Super Productivity projects with Google Tasks lists.",
   "manifestVersion": 1,
   "minSupVersion": "14.0.0",

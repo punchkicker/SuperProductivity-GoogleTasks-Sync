@@ -125,28 +125,26 @@
     <div class="card">
       <h2>Google Account</h2>
 
-      <details style="margin-bottom: var(--s2); font-size: 0.9em; background: rgba(0,0,0,0.05); padding: var(--s2); border-radius: 4px;">
-        <summary style="cursor: pointer; font-weight: 500; color: var(--c-primary);">One-time setup: get a Client ID (about 3 minutes)</summary>
+      <p style="font-size: 0.9em; margin-top: 0;">Click Connect, choose your Google account in the browser and click Allow.</p>
+
+      <details id="advancedAuth" style="margin-bottom: var(--s2); font-size: 0.9em; background: rgba(0,0,0,0.05); padding: var(--s2); border-radius: 4px;">
+        <summary style="cursor: pointer; font-weight: 500; color: var(--c-primary);">Advanced: use your own Google Client ID (optional)</summary>
         <div style="margin-top: var(--s2); line-height: 1.4;">
-          <ol style="margin-top: 4px; padding-left: 20px;">
-            <li>Open the <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" style="color: var(--c-primary);">Google Tasks API page</a>, create/select a project and click <strong>Enable</strong>.</li>
-            <li>Open the <a href="https://console.cloud.google.com/auth/overview" target="_blank" style="color: var(--c-primary);">OAuth consent screen</a>, choose <strong>External</strong>, fill in the app name and your email.</li>
-            <li>Under <strong>Audience</strong>, click <strong>Publish app</strong> (otherwise Google logs you out every 7 days).</li>
-            <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" style="color: var(--c-primary);">Credentials</a> &gt; <strong>Create credentials</strong> &gt; <strong>OAuth client ID</strong> &gt; type <strong>Desktop app</strong> &gt; Create. No redirect URI needed.</li>
-            <li>Paste the Client ID and Client Secret below and click <strong>Connect with Google</strong>.</li>
-          </ol>
-          When Google warns <em>"Google hasn't verified this app"</em>, click <strong>Advanced &gt; Go to (your app)</strong>: it is your own app.
+          Leave empty to use the built-in one. To use your own: in Google Cloud Console enable the
+          <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" style="color: var(--c-primary);">Google Tasks API</a>,
+          publish the <a href="https://console.cloud.google.com/auth/overview" target="_blank" style="color: var(--c-primary);">OAuth consent screen</a>,
+          and create an <a href="https://console.cloud.google.com/apis/credentials" target="_blank" style="color: var(--c-primary);">OAuth client ID</a> of type <strong>Desktop app</strong>.
+        </div>
+        <div class="form-group" style="margin-top: var(--s2);">
+          <label>Client ID</label>
+          <input type="password" id="clientId" placeholder="Built-in" />
+        </div>
+        <div class="form-group">
+          <label>Client Secret</label>
+          <input type="password" id="clientSecret" placeholder="Built-in" />
         </div>
       </details>
 
-      <div class="form-group">
-        <label>Client ID</label>
-        <input type="password" id="clientId" placeholder="Enter Google Client ID" />
-      </div>
-      <div class="form-group">
-        <label>Client Secret</label>
-        <input type="password" id="clientSecret" placeholder="Enter Google Client Secret" />
-      </div>
       <button id="connectBtn">Connect with Google</button>
       <button id="disconnectBtn" class="secondary" style="display: none;">Disconnect</button>
       <div id="authStatus" style="margin-top: var(--s1); font-size: 0.9em; color: var(--c-accent);"></div>
@@ -165,6 +163,12 @@
     </div>
 
     <script>
+      // Built-in "Desktop app" OAuth client for Google Tasks. Not a secret:
+      // Google documents installed-app client secrets as non-confidential (RFC 8252).
+      // Fill these in to let users connect without creating their own client.
+      const BUILTIN_CLIENT_ID = '';
+      const BUILTIN_CLIENT_SECRET = '';
+
       let config = {};
       let spProjects = [];
       let googleLists = [];
@@ -277,8 +281,9 @@
         try {
           config = await loadConfig();
           
-          document.getElementById('clientId').value = config.clientId || '';
-          document.getElementById('clientSecret').value = config.clientSecret || '';
+          document.getElementById('clientId').value = config.customClientId || '';
+          document.getElementById('clientSecret').value = config.customClientSecret || '';
+          if (config.customClientId || !BUILTIN_CLIENT_ID) document.getElementById('advancedAuth').open = true;
           document.getElementById('syncFrequency').value = config.syncFrequency || 1;
           document.getElementById('dateSyncField').value = config.dateSyncField || 'dueDay';
           document.getElementById('defaultToToday').checked = !!config.defaultToToday;
@@ -323,12 +328,20 @@
           });
 
           document.getElementById('connectBtn').addEventListener('click', async () => {
-            config.clientId = document.getElementById('clientId').value.trim();
-            config.clientSecret = document.getElementById('clientSecret').value.trim();
-            if (!config.clientId || !config.clientSecret) {
-              document.getElementById('authStatus').textContent = 'Status: Enter Client ID and Client Secret first.';
+            config.customClientId = document.getElementById('clientId').value.trim();
+            config.customClientSecret = document.getElementById('clientSecret').value.trim();
+            const useCustom = !!config.customClientId;
+            const clientId = useCustom ? config.customClientId : BUILTIN_CLIENT_ID;
+            const clientSecret = useCustom ? config.customClientSecret : BUILTIN_CLIENT_SECRET;
+            if (!clientId || !clientSecret) {
+              document.getElementById('advancedAuth').open = true;
+              document.getElementById('authStatus').textContent = 'Status: No built-in Client ID in this build. Enter your own under Advanced.';
               return;
             }
+            // The refresh token only works with the client that issued it, so
+            // remember which one was used for this login.
+            config.clientId = clientId;
+            config.clientSecret = clientSecret;
             await connectWithGoogle();
           });
 
