@@ -98,7 +98,7 @@
     <div class="card">
       <button id="syncNowBtn" class="action" style="width: 100%; margin-bottom: 4px;">🔄 Sync Google Tasks Now</button>
       <div id="syncStatusText" style="font-size: 0.9em; color: var(--c-accent); text-align: center;"></div>
-      <div style="font-size: 0.75em; opacity: 0.6; text-align: right; margin-top: 4px;">v1.1.3</div>
+      <div style="font-size: 0.75em; opacity: 0.6; text-align: right; margin-top: 4px;">v1.3.3</div>
     </div>
 
     <div class="card">
@@ -120,48 +120,38 @@
         <input type="checkbox" id="defaultToToday" style="width: auto; margin: 0; cursor: pointer;" />
         <label for="defaultToToday" style="margin: 0; cursor: pointer;">Set new tasks with no due date to Today</label>
       </div>
+      <div class="form-group" style="display: flex; align-items: center; gap: 8px; margin-top: var(--s);">
+        <input type="checkbox" id="pushNewTasks" style="width: auto; margin: 0; cursor: pointer;" />
+        <label for="pushNewTasks" style="margin: 0; cursor: pointer;">Send new Super Productivity tasks to Google Tasks</label>
+      </div>
+      <div style="font-size: 0.8em; opacity: 0.7; margin-top: 2px;">Only tasks created after you turn this on, in a mapped project, are sent to the mapped Google list.</div>
     </div>
 
     <div class="card">
-      <h2>Google API Credentials</h2>
-      
-      <details style="margin-bottom: var(--s2); font-size: 0.9em; background: rgba(0,0,0,0.05); padding: var(--s2); border-radius: 4px;">
-        <summary style="cursor: pointer; font-weight: 500; color: var(--c-primary);">How to get these credentials?</summary>
+      <h2>Google Account</h2>
+
+      <p style="font-size: 0.9em; margin-top: 0;">Click Connect, choose your Google account in the browser and click Allow.</p>
+
+      <details id="advancedAuth" style="margin-bottom: var(--s2); font-size: 0.9em; background: rgba(0,0,0,0.05); padding: var(--s2); border-radius: 4px;">
+        <summary style="cursor: pointer; font-weight: 500; color: var(--c-primary);">Advanced: use your own Google Client ID (optional)</summary>
         <div style="margin-top: var(--s2); line-height: 1.4;">
-          <strong>Step 1: Get Client ID & Secret</strong>
-          <ol style="margin-top: 4px; padding-left: 20px;">
-            <li>Go to the <a href="https://console.cloud.google.com/" target="_blank" style="color: var(--c-primary);">Google Cloud Console</a>.</li>
-            <li>Create a new project (or select an existing one).</li>
-            <li>Enable the <strong>Google Tasks API</strong> in "APIs & Services".</li>
-            <li>Go to "Credentials", click "Create Credentials" > "OAuth client ID".</li>
-            <li>Select <strong>Web application</strong>.</li>
-            <li>Under "Authorized redirect URIs", add: <code>https://developers.google.com/oauthplayground</code></li>
-            <li>Click Create. Copy the <strong>Client ID</strong> and <strong>Client Secret</strong>.</li>
-          </ol>
-          <strong>Step 2: Get Refresh Token</strong>
-          <ol style="margin-top: 4px; padding-left: 20px;">
-            <li>Go to the <a href="https://developers.google.com/oauthplayground/" target="_blank" style="color: var(--c-primary);">Google OAuth 2.0 Playground</a>.</li>
-            <li>Click the Gear Icon (Settings) in the top right. Check <strong>"Use your own OAuth credentials"</strong> and paste your Client ID and Secret.</li>
-            <li>In the left panel (Step 1), scroll down to "Tasks API v1", expand it, and check <code>https://www.googleapis.com/auth/tasks</code>. Click "Authorize APIs".</li>
-            <li>(Step 2) Click <strong>"Exchange authorization code for tokens"</strong>.</li>
-            <li>Copy the <strong>Refresh token</strong> and paste it below!</li>
-          </ol>
+          Leave empty to use the built-in one. To use your own: in Google Cloud Console enable the
+          <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" style="color: var(--c-primary);">Google Tasks API</a>,
+          publish the <a href="https://console.cloud.google.com/auth/overview" target="_blank" style="color: var(--c-primary);">OAuth consent screen</a>,
+          and create an <a href="https://console.cloud.google.com/apis/credentials" target="_blank" style="color: var(--c-primary);">OAuth client ID</a> of type <strong>Desktop app</strong>.
+        </div>
+        <div class="form-group" style="margin-top: var(--s2);">
+          <label>Client ID</label>
+          <input type="password" id="clientId" placeholder="Built-in" />
+        </div>
+        <div class="form-group">
+          <label>Client Secret</label>
+          <input type="password" id="clientSecret" placeholder="Built-in" />
         </div>
       </details>
 
-      <div class="form-group">
-        <label>Client ID</label>
-        <input type="password" id="clientId" placeholder="Enter Google Client ID" />
-      </div>
-      <div class="form-group">
-        <label>Client Secret</label>
-        <input type="password" id="clientSecret" placeholder="Enter Google Client Secret" />
-      </div>
-      <div class="form-group">
-        <label>Refresh Token (from OAuth 2.0 Playground)</label>
-        <input type="password" id="refreshToken" placeholder="Enter Google Refresh Token" />
-      </div>
-      <button id="saveAuthBtn">Save Credentials & Connect</button>
+      <button id="connectBtn">Connect with Google</button>
+      <button id="disconnectBtn" class="secondary" style="display: none;">Disconnect</button>
       <div id="authStatus" style="margin-top: var(--s1); font-size: 0.9em; color: var(--c-accent);"></div>
     </div>
 
@@ -178,6 +168,12 @@
     </div>
 
     <script>
+      // Built-in "Desktop app" OAuth client for Google Tasks. Not a secret:
+      // Google documents installed-app client secrets as non-confidential (RFC 8252).
+      // Fill these in to let users connect without creating their own client.
+      const BUILTIN_CLIENT_ID = '';
+      const BUILTIN_CLIENT_SECRET = '';
+
       let config = {};
       let spProjects = [];
       let googleLists = [];
@@ -191,6 +187,28 @@
       }
       
       const STORAGE_KEY = 'google_tasks_sync_config';
+
+      // Sync results from the background script. This listener stays for the
+      // panel's whole life: the config listener below removes itself after
+      // the first reply, so results used to be dropped and "Syncing..." stuck.
+      let syncStatusTimer = null;
+      function showSyncStatus(text, clearAfterMs) {
+        const statusEl = document.getElementById('syncStatusText');
+        if (!statusEl) return;
+        clearTimeout(syncStatusTimer);
+        statusEl.textContent = text;
+        if (clearAfterMs) {
+          syncStatusTimer = setTimeout(() => {
+            if (statusEl.textContent === text) statusEl.textContent = '';
+          }, clearAfterMs);
+        }
+      }
+      window.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'GTASKS_SYNC_RESULT') {
+          logDebug('Sync result: ' + event.data.message);
+          showSyncStatus(event.data.message, 10000);
+        }
+      });
 
       async function loadConfig() {
         return new Promise((resolve) => {
@@ -208,20 +226,6 @@
           const timeout = setTimeout(fallback, 1000); // 1s fallback to localStorage
           
           const listener = (event) => {
-            if (event.data && event.data.type === 'GTASKS_SYNC_RESULT') {
-              const statusEl = document.getElementById('syncStatusText');
-              if (statusEl) {
-                statusEl.textContent = event.data.message;
-                // clear after 10 seconds
-                setTimeout(() => {
-                  if (statusEl.textContent === event.data.message) {
-                    statusEl.textContent = '';
-                  }
-                }, 10000);
-              }
-              return;
-            }
-
             if (event.data && event.data.type === 'GTASKS_CONFIG_DATA') {
               if (resolved) return;
               resolved = true;
@@ -290,23 +294,25 @@
         try {
           config = await loadConfig();
           
-          document.getElementById('clientId').value = config.clientId || '';
-          document.getElementById('clientSecret').value = config.clientSecret || '';
-          document.getElementById('refreshToken').value = config.refreshToken || '';
+          document.getElementById('clientId').value = config.customClientId || '';
+          document.getElementById('clientSecret').value = config.customClientSecret || '';
+          if (config.customClientId || !BUILTIN_CLIENT_ID) document.getElementById('advancedAuth').open = true;
           document.getElementById('syncFrequency').value = config.syncFrequency || 1;
           document.getElementById('dateSyncField').value = config.dateSyncField || 'dueDay';
           document.getElementById('defaultToToday').checked = !!config.defaultToToday;
+          document.getElementById('pushNewTasks').checked = !!config.pushNewTasks;
           
           if (config.refreshToken) {
             if (!config.accessToken || !config.tokenExpiry || Date.now() > (config.tokenExpiry - 60000)) {
               await authenticateWithRefreshToken();
             } else {
-              document.getElementById('authStatus').textContent = 'Status: Authenticated \u2714\uFE0F';
+              document.getElementById('authStatus').textContent = 'Status: Connected \u2714\uFE0F';
+              setConnectedUi(true);
               await fetchGoogleLists();
               renderMappings();
             }
           } else {
-            document.getElementById('authStatus').textContent = 'Status: Not Authenticated';
+            document.getElementById('authStatus').textContent = 'Status: Not connected';
           }
           
           logDebug(`Loaded ${spProjects.length} SP projects from host`);
@@ -324,6 +330,18 @@
             if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Date sync setting saved!', type: 'SUCCESS' });
           });
 
+          document.getElementById('pushNewTasks').addEventListener('change', async () => {
+            config.pushNewTasks = document.getElementById('pushNewTasks').checked;
+            // Only tasks created from now on are sent, so existing tasks
+            // in mapped projects are never copied in bulk.
+            config.pushNewTasksSince = config.pushNewTasks ? Date.now() : null;
+            await saveConfig();
+            if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({
+              msg: config.pushNewTasks ? 'New tasks will be sent to Google Tasks' : 'Stopped sending new tasks to Google Tasks',
+              type: 'SUCCESS'
+            });
+          });
+
           document.getElementById('defaultToToday').addEventListener('change', async () => {
             config.defaultToToday = document.getElementById('defaultToToday').checked;
             await saveConfig();
@@ -335,26 +353,40 @@
             await saveConfig();
           });
 
-          document.getElementById('saveAuthBtn').addEventListener('click', async () => {
-            logDebug('Saving auth credentials...');
-            config.clientId = document.getElementById('clientId').value.trim();
-            config.clientSecret = document.getElementById('clientSecret').value.trim();
-            config.refreshToken = document.getElementById('refreshToken').value.trim();
-            config.syncFrequency = parseInt(document.getElementById('syncFrequency').value) || 1;
-            config.dateSyncField = document.getElementById('dateSyncField').value || 'dueDay';
-            config.defaultToToday = document.getElementById('defaultToToday').checked;
-            
-            await saveConfig();
-            if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Credentials saved!', type: 'SUCCESS' });
-            
-            if (config.refreshToken) {
-              await authenticateWithRefreshToken();
+          document.getElementById('connectBtn').addEventListener('click', async () => {
+            config.customClientId = document.getElementById('clientId').value.trim();
+            config.customClientSecret = document.getElementById('clientSecret').value.trim();
+            const useCustom = !!config.customClientId;
+            const clientId = useCustom ? config.customClientId : BUILTIN_CLIENT_ID;
+            const clientSecret = useCustom ? config.customClientSecret : BUILTIN_CLIENT_SECRET;
+            if (!clientId || !clientSecret) {
+              document.getElementById('advancedAuth').open = true;
+              document.getElementById('authStatus').textContent = 'Status: No built-in Client ID in this build. Enter your own under Advanced.';
+              return;
             }
+            // The refresh token only works with the client that issued it, so
+            // remember which one was used for this login.
+            config.clientId = clientId;
+            config.clientSecret = clientSecret;
+            await connectWithGoogle();
+          });
+
+          document.getElementById('disconnectBtn').addEventListener('click', async () => {
+            delete config.refreshToken;
+            delete config.accessToken;
+            delete config.tokenExpiry;
+            await saveConfig();
+            setConnectedUi(false);
+            document.getElementById('authStatus').textContent = 'Status: Disconnected';
           });
 
           document.getElementById('syncNowBtn').addEventListener('click', async () => {
             logDebug('Manual Sync requested');
-            document.getElementById('syncStatusText').textContent = 'Syncing...';
+            showSyncStatus('Syncing...');
+            // Fallback if no result message arrives (the sync still runs in the background).
+            syncStatusTimer = setTimeout(() => {
+              showSyncStatus('Sync requested. It runs in the background.', 10000);
+            }, 30000);
             if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Manual Sync triggered (see background process)', type: 'INFO' });
             config.lastManualSyncRequest = Date.now();
             await saveConfig();
@@ -378,6 +410,48 @@
         }
       }
 
+      function setConnectedUi(connected) {
+        document.getElementById('connectBtn').textContent = connected ? 'Reconnect Google Account' : 'Connect with Google';
+        document.getElementById('disconnectBtn').style.display = connected ? '' : 'none';
+      }
+
+      // Opens the system browser on Google's consent page, and receives the
+      // answer back through Super Productivity's built-in OAuth loopback helper.
+      async function connectWithGoogle() {
+        if (!PluginAPI || !PluginAPI.startOAuthFlow) {
+          document.getElementById('authStatus').textContent = 'Status: This Super Productivity version has no OAuth support. Please update it.';
+          return;
+        }
+        document.getElementById('authStatus').textContent = 'Status: Waiting for Google login in your browser...';
+        logDebug('Starting OAuth flow in system browser...');
+        try {
+          const result = await PluginAPI.startOAuthFlow({
+            authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+            tokenUrl: 'https://oauth2.googleapis.com/token',
+            clientId: config.clientId,
+            clientSecret: config.clientSecret,
+            scopes: ['https://www.googleapis.com/auth/tasks'],
+            extraAuthParams: { access_type: 'offline', prompt: 'consent' },
+          });
+          if (!result || !result.refreshToken) {
+            throw new Error('Google returned no refresh token');
+          }
+          config.refreshToken = result.refreshToken;
+          config.accessToken = result.accessToken;
+          config.tokenExpiry = result.expiresAt;
+          await saveConfig();
+          logDebug('Connected with Google');
+          if (PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Connected to Google Tasks!', type: 'SUCCESS' });
+          document.getElementById('authStatus').textContent = 'Status: Connected \u2714\uFE0F';
+          setConnectedUi(true);
+          await fetchGoogleLists();
+          renderMappings();
+        } catch (e) {
+          logDebug('OAuth error: ' + e);
+          document.getElementById('authStatus').textContent = 'Status: Google login failed or was cancelled. ' + (e && e.message ? e.message : '');
+        }
+      }
+
       async function authenticateWithRefreshToken() {
         document.getElementById('authStatus').textContent = 'Status: Authenticating...';
         logDebug('Exchanging Refresh Token for Access Token...');
@@ -385,25 +459,32 @@
           const res = await fetch('https://oauth2.googleapis.com/token', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `client_id=${config.clientId}&client_secret=${config.clientSecret}&refresh_token=${config.refreshToken}&grant_type=refresh_token`
+            body: new URLSearchParams({
+              client_id: config.clientId,
+              client_secret: config.clientSecret,
+              refresh_token: config.refreshToken,
+              grant_type: 'refresh_token',
+            }).toString()
           });
           const data = await res.json();
           if (data.access_token) {
+            setConnectedUi(true);
             logDebug('Successfully obtained access token');
             config.accessToken = data.access_token;
             config.tokenExpiry = Date.now() + (data.expires_in * 1000);
             
             await saveConfig();
             
-            document.getElementById('authStatus').textContent = 'Status: Authenticated \u2714\uFE0F';
+            document.getElementById('authStatus').textContent = 'Status: Connected \u2714\uFE0F';
             await fetchGoogleLists();
             renderMappings();
           } else {
-            throw new Error(data.error_description || 'No access token returned');
+            throw new Error((data.error ? data.error + ': ' : '') + (data.error_description || 'No access token returned'));
           }
         } catch (e) {
           logDebug('Auth error: ' + e);
-          document.getElementById('authStatus').textContent = 'Status: Failed to connect. Check credentials.';
+          setConnectedUi(false);
+          document.getElementById('authStatus').textContent = 'Status: Google login expired. Click "Connect with Google" again.';
         }
       }
 
