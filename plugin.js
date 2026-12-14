@@ -90,7 +90,12 @@ async function refreshAccessToken() {
     const res = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `client_id=${currentConfig.clientId}&client_secret=${currentConfig.clientSecret}&refresh_token=${currentConfig.refreshToken}&grant_type=refresh_token`
+      body: new URLSearchParams({
+        client_id: currentConfig.clientId,
+        client_secret: currentConfig.clientSecret,
+        refresh_token: currentConfig.refreshToken,
+        grant_type: 'refresh_token',
+      }).toString()
     });
     
     const data = await res.json();

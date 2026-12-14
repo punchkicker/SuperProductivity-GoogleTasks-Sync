@@ -1,14 +1,26 @@
 {
   "id": "google-tasks-sync",
   "name": "Google Tasks Sync",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "description": "Syncs your Super Productivity projects with Google Tasks lists.",
   "manifestVersion": 1,
   "minSupVersion": "14.0.0",
   "iFrame": true,
   "sidePanel": true,
-  "permissions": ["http", "getTasks", "getArchivedTasks", "updateTask", "addTask"],
-  "hooks": ["taskComplete"],
-  "allowedHosts": ["oauth2.googleapis.com", "tasks.googleapis.com", "www.googleapis.com"],
+  "permissions": [
+    "http",
+    "getTasks",
+    "getArchivedTasks",
+    "updateTask",
+    "addTask"
+  ],
+  "hooks": [
+    "taskComplete"
+  ],
+  "allowedHosts": [
+    "oauth2.googleapis.com",
+    "tasks.googleapis.com",
+    "www.googleapis.com"
+  ],
   "icon": "checklist"
 }

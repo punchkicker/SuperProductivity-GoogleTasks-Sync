@@ -10,37 +10,18 @@ This plugin provides a two-way synchronization between your Super Productivity p
 
 ## Configuration
 
-To use this plugin, you must configure it with a Google API Client ID, Client Secret, and a long-lived Refresh Token.
+You log in with a **Connect with Google** button: your browser opens Google's consent page, you click Allow, and you are sent back to Super Productivity. No OAuth Playground and no copying tokens.
 
-### Step 1: Create a Google Cloud Project & Enable APIs
-1. Go to the [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a new project or select an existing one.
-3. In the left sidebar, navigate to **APIs & Services > Library**.
-4. Search for **Google Tasks API** and click **Enable**.
+Google requires every app to have its own Client ID, so there is a one-time setup (about 3 minutes):
 
-### Step 2: Generate Client ID and Secret
-1. In the left sidebar, navigate to **APIs & Services > Credentials**.
-2. Click **+ Create Credentials** at the top and select **OAuth client ID**.
-   *(If prompted, configure your OAuth Consent Screen first. Set user type to External and publish the app).*
-3. For Application Type, select **Web application**.
-4. Under **Authorized redirect URIs**, add exactly: `https://developers.google.com/oauthplayground`
-5. Click **Create**.
-6. Copy your **Client ID** and **Client Secret**.
+1. Open the [Google Tasks API page](https://console.cloud.google.com/apis/library/tasks.googleapis.com), create or select a project, and click **Enable**.
+2. Open the [OAuth consent screen](https://console.cloud.google.com/auth/overview), choose **External**, and fill in the app name and your email.
+3. Under **Audience**, click **Publish app**. If the app stays in "Testing", Google logs you out every 7 days.
+4. Open [Credentials](https://console.cloud.google.com/apis/credentials) > **Create credentials** > **OAuth client ID**, choose **Desktop app**, and click Create. No redirect URI is needed.
+5. In the plugin's side panel, paste the **Client ID** and **Client Secret** and click **Connect with Google**.
+6. Google shows "Google hasn't verified this app". Click **Advanced** > **Go to (your app)**: it is your own app.
 
-### Step 3: Get a Refresh Token
-1. Go to the [Google OAuth 2.0 Playground](https://developers.google.com/oauthplayground/).
-2. Click the gear icon (⚙️) in the top right to open **OAuth 2.0 configuration**.
-3. Check **Use your own OAuth credentials** and paste in your Client ID and Client Secret.
-4. Close the settings panel.
-5. In Step 1 on the left side, scroll down to **Tasks API v1**, click to expand it, and check `https://www.googleapis.com/auth/tasks`.
-6. Click **Authorize APIs**. Allow access when prompted by Google.
-7. You will be redirected back. In Step 2, click the **Exchange authorization code for tokens** button.
-8. Copy the **Refresh token** from the response payload.
-
-### Step 4: Add to Super Productivity
-1. Open the plugin's Side Panel in Super Productivity (look for the Checklist icon in the right sidebar).
-2. Paste your Client ID, Client Secret, and Refresh Token.
-3. Click **Save Credentials & Connect**.
+Requires Super Productivity with plugin OAuth support (desktop app).
 
 ## Features
 
@@ -53,5 +34,6 @@ To use this plugin, you must configure it with a Google API Client ID, Client Se
 
 ## Troubleshooting
 
-- **Status: Token Expired or Invalid**: Ensure you copied the entire Refresh Token and did not accidentally copy the Access Token.
+- **Status: Google login expired**: click **Connect with Google** again. If this happens every 7 days, publish your app on the OAuth consent screen (step 3).
+- **Google login fails right away**: check that the OAuth client type is **Desktop app**. "Web application" clients reject the login redirect.
 - **Sync is not happening**: Check your list mappings in the Side Panel. Ensure you have mapped at least one Google List to an existing Super Productivity Project.
