@@ -49,6 +49,19 @@ Google requires every app that accesses Google Tasks to have an OAuth Client ID.
 
 You can skip steps 3 and 4 and stay in Testing. Everything works, but you will need to click **Connect with Google** again every 7 days.
 
+### What you will see when connecting (this is normal)
+
+Google shows a few warnings the first time you connect. They are expected and do not mean something is wrong:
+
+1. **"Google hasn't verified this app"**. The OAuth app is your own (or the plugin's), and it hasn't been through Google's paid verification review. Click **Advanced**, then **Go to (app name) (unsafe)**. The word "unsafe" is Google's standard text for every unverified app.
+2. **The consent screen** lists what the app may do: *"See, edit, create, and delete all your tasks"*. That is the only permission the plugin asks for. It cannot read your email, files or calendar. Click **Continue** / **Allow**.
+3. **The browser says you can close the tab.** Go back to Super Productivity. The status shows **Connected ✔️**.
+4. **A "Security alert" email from Google**, for example *"You allowed (app name) access to some of your Google Account data"*. Google sends this every time you give any app access. If you just clicked Connect, it was you, and you don't need to do anything.
+
+   Tip: don't click links in security emails out of habit. To check which apps can access your account, type [myaccount.google.com/connections](https://myaccount.google.com/connections) into your browser yourself. The plugin's app is listed there with access to Google Tasks only, and you can remove it from there at any time.
+
+If you see any of these **without** having clicked Connect, someone else may be trying to use your account. Remove the app at myaccount.google.com/connections and change your Google password.
+
 ### After connecting
 
 1. Under **List Mappings**, click **Add Mapping** and pick a Google Tasks list and a Super Productivity project for each pair.
