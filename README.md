@@ -110,6 +110,7 @@ Fill them with a published **Desktop app** OAuth client to let users connect wit
 - A Google task that was linked before is never imported again, even if its Super Productivity task was deleted while the plugin wasn't running.
 - If Google returns an error or can't be reached, the sync stops for that run. Nothing is marked done and nothing is imported from a partial list.
 - A task is never uploaded twice. The plugin remembers each upload as soon as Google confirms it.
+- If you use Super Productivity on several devices, turn on **Send new Super Productivity tasks to Google Tasks** on only one of them. Otherwise a new task can be uploaded from more than one device before the link reaches the others.
 
 ### Running the tests
 
