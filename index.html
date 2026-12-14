@@ -98,7 +98,7 @@
     <div class="card">
       <button id="syncNowBtn" class="action" style="width: 100%; margin-bottom: 4px;">🔄 Sync Google Tasks Now</button>
       <div id="syncStatusText" style="font-size: 0.9em; color: var(--c-accent); text-align: center;"></div>
-      <div style="font-size: 0.75em; opacity: 0.6; text-align: right; margin-top: 4px;">v1.2.1</div>
+      <div style="font-size: 0.75em; opacity: 0.6; text-align: right; margin-top: 4px;">v1.3.0</div>
     </div>
 
     <div class="card">
@@ -120,6 +120,11 @@
         <input type="checkbox" id="defaultToToday" style="width: auto; margin: 0; cursor: pointer;" />
         <label for="defaultToToday" style="margin: 0; cursor: pointer;">Set new tasks with no due date to Today</label>
       </div>
+      <div class="form-group" style="display: flex; align-items: center; gap: 8px; margin-top: var(--s);">
+        <input type="checkbox" id="pushNewTasks" style="width: auto; margin: 0; cursor: pointer;" />
+        <label for="pushNewTasks" style="margin: 0; cursor: pointer;">Send new Super Productivity tasks to Google Tasks</label>
+      </div>
+      <div style="font-size: 0.8em; opacity: 0.7; margin-top: 2px;">Only tasks created after you turn this on, in a mapped project, are sent to the mapped Google list.</div>
     </div>
 
     <div class="card">
@@ -287,6 +292,7 @@
           document.getElementById('syncFrequency').value = config.syncFrequency || 1;
           document.getElementById('dateSyncField').value = config.dateSyncField || 'dueDay';
           document.getElementById('defaultToToday').checked = !!config.defaultToToday;
+          document.getElementById('pushNewTasks').checked = !!config.pushNewTasks;
           
           if (config.refreshToken) {
             if (!config.accessToken || !config.tokenExpiry || Date.now() > (config.tokenExpiry - 60000)) {
@@ -314,6 +320,18 @@
             config.dateSyncField = document.getElementById('dateSyncField').value;
             await saveConfig();
             if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Date sync setting saved!', type: 'SUCCESS' });
+          });
+
+          document.getElementById('pushNewTasks').addEventListener('change', async () => {
+            config.pushNewTasks = document.getElementById('pushNewTasks').checked;
+            // Only tasks created from now on are sent, so existing tasks
+            // in mapped projects are never copied in bulk.
+            config.pushNewTasksSince = config.pushNewTasks ? Date.now() : null;
+            await saveConfig();
+            if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({
+              msg: config.pushNewTasks ? 'New tasks will be sent to Google Tasks' : 'Stopped sending new tasks to Google Tasks',
+              type: 'SUCCESS'
+            });
           });
 
           document.getElementById('defaultToToday').addEventListener('change', async () => {
