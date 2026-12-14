@@ -104,6 +104,21 @@ Fill them with a published **Desktop app** OAuth client to let users connect wit
 - **Manual Sync**: Click the large "Sync Google Tasks Now" button in the side panel to force an immediate sync.
 - **Dynamic Mappings**: Map specific Google Tasks Lists to specific Super Productivity Projects using intuitive dropdown menus.
 
+## How syncing stays consistent
+
+- Each linked task stores its Google task id invisibly in its Super Productivity title, and the plugin also keeps its own record of which task is linked to which. If you retype a title and the hidden id is lost, the record restores it instead of creating a duplicate.
+- A Google task that was linked before is never imported again, even if its Super Productivity task was deleted while the plugin wasn't running.
+- If Google returns an error or can't be reached, the sync stops for that run. Nothing is marked done and nothing is imported from a partial list.
+- A task is never uploaded twice. The plugin remembers each upload as soon as Google confirms it.
+
+### Running the tests
+
+`test/sync-test.js` runs `plugin.js` against a fake Google Tasks API and a fake Super Productivity. It checks imports, uploads, renames, deletes, completion and error cases for duplicates:
+
+```bash
+node test/sync-test.js plugin.js
+```
+
 ## Troubleshooting
 
 - **Status: Google login expired. Click "Connect with Google" again**: Google rejected the saved refresh token. Reconnect. If it happens every 7 days, the app's consent screen is still in **Testing**: publish it (Option B, step 4).

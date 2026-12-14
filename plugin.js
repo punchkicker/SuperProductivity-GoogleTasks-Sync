@@ -205,14 +205,24 @@ function savePushedTasks(pushed) {
 
 function isLinkedToGoogle(task) {
   const id = task.issueId || extractId(task.title);
-  return Boolean(id && id.startsWith('gtask_'));
+  return Boolean((id && id.startsWith('gtask_')) || getLinks()[task.id]);
+}
+
+// The Google task id an SP task is linked to in this list, from the id hidden
+// in its title or, if the title was retyped, from the stored links.
+function linkedGoogleId(task, listId, links) {
+  const fromTitle = task.issueId || extractId(task.title);
+  const prefix = `gtask_${listId}_`;
+  if (fromTitle && fromTitle.startsWith(prefix)) return fromTitle.slice(prefix.length);
+  const link = links[task.id];
+  return link && link.listId === listId ? link.gId : null;
 }
 
 // Creates Google tasks for SP tasks that were created after the user turned on
 // "Send new Super Productivity tasks to Google Tasks", are in the mapping's
 // project, are not done and are not linked to Google yet. A subtask is sent
 // once its parent is linked, and is created under the parent in Google Tasks.
-async function pushNewSpTasks(mapping, spTasks, googleIdToSpTask, config, accessToken) {
+async function pushNewSpTasks(mapping, spTasks, googleIdToSpTask, config, accessToken, sentThisRun) {
   const pushed = getPushedTasks();
   const spIdToGoogleId = new Map();
   for (const [gId, t] of googleIdToSpTask) spIdToGoogleId.set(t.id, gId);
@@ -261,8 +271,14 @@ async function pushNewSpTasks(mapping, spTasks, googleIdToSpTask, config, access
         continue;
       }
       googleTaskId = data.id;
+      if (sentThisRun) sentThisRun.add(task.id);
       pushed[task.id] = googleTaskId;
       savePushedTasks(pushed);
+      // Record the link right away, so even if renaming the SP task below
+      // fails, the next sync matches the two tasks instead of duplicating.
+      const earlyLinks = getLinks();
+      earlyLinks[task.id] = { listId: mapping.googleListId, gId: googleTaskId };
+      saveLinks(earlyLinks);
 
       if (dateStr) {
         const syncedDates = getSyncedDates();
@@ -431,6 +447,11 @@ async function runSync() {
         });
 
         const data = await res.json();
+        if (!res.ok) {
+          // Never continue with a partial or empty list: tasks would be
+          // marked done in SP or imported twice.
+          throw new Error(`Google Tasks returned ${res.status} for list ${mapping.googleListId}`);
+        }
         if (data && data.items) {
           items = items.concat(data.items);
         }
@@ -453,10 +474,30 @@ async function runSync() {
       // Helper to process an individual item (used in Pass 1 for parents and Pass 2 for subtasks)
       const processTaskItem = async (item, parentSpTask = null) => {
         const issueIdStr = `gtask_${mapping.googleListId}_${item.id}`;
-        const matchingTask = allSpTasks.find(t => 
+        let matchingTask = allSpTasks.find(t => 
            (t.issueId === issueIdStr) || 
            (extractId(t.title) === issueIdStr)
         );
+
+        if (!matchingTask) {
+          // The hidden id may have been lost when the title was retyped in SP.
+          const links = getLinks();
+          const linkedSpId = Object.keys(links).find(id =>
+            links[id].listId === mapping.googleListId && links[id].gId === item.id);
+          if (linkedSpId) {
+            matchingTask = allSpTasks.find(t => t.id === linkedSpId);
+            if (!matchingTask) {
+              // Linked before, but the SP task is gone (deleted while the plugin
+              // was not running, or removed from the archive): don't import it again.
+              return;
+            }
+            if (!extractId(matchingTask.title)) {
+              const newTitle = embedId(matchingTask.title, issueIdStr);
+              await PluginAPI.updateTask(matchingTask.id, { title: newTitle });
+              matchingTask.title = newTitle;
+            }
+          }
+        }
 
         if (matchingTask) {
           // Retroactive subtask linking: If item has a parent in Google Tasks but was previously imported as a root task in SP
@@ -687,17 +728,19 @@ async function runSync() {
       }
 
       // 1b. Send new Super Productivity tasks to Google Tasks
+      const sentThisRun = new Set();
       if (config.pushNewTasks && config.pushNewTasksSince) {
-        pushedCount += await pushNewSpTasks(mapping, spTasks || [], googleIdToSpTask, config, accessToken);
+        pushedCount += await pushNewSpTasks(mapping, spTasks || [], googleIdToSpTask, config, accessToken, sentThisRun);
       }
 
       // 2. Mark tasks complete in SP if they were completed in Google Tasks
+      const currentLinks = getLinks();
       for (const t of spTasks) {
-        if (t.isDone) continue;
+        if (t.isDone || sentThisRun.has(t.id)) continue;
         
-        const tIssueId = extractId(t.title);
-        if (tIssueId && tIssueId.startsWith(`gtask_${mapping.googleListId}_`)) {
-          const stillActive = items.find(item => `gtask_${mapping.googleListId}_${item.id}` === tIssueId);
+        const gId = linkedGoogleId(t, mapping.googleListId, currentLinks);
+        if (gId) {
+          const stillActive = items.find(item => item.id === gId) || pendingDeletes[`${mapping.googleListId}:${gId}`];
           if (!stillActive) {
             await PluginAPI.updateTask(t.id, { isDone: true });
             PluginAPI.showSnack({ msg: `Task completed via Google Tasks sync`, type: 'SUCCESS' });
@@ -738,7 +781,7 @@ PluginAPI.registerHook(PluginAPI.Hooks.TASK_COMPLETE, async (payload) => {
 
   let issueIdStr = extractId(task.title);
 
-  const parsed = parseIssueId(issueIdStr, (config && config.mappings) || []);
+  const parsed = parseIssueId(issueIdStr, (config && config.mappings) || []) || getLinks()[task.id] || null;
   if (parsed) {
     const googleListId = parsed.listId;
     const googleTaskId = parsed.gId;
