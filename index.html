@@ -98,7 +98,7 @@
     <div class="card">
       <button id="syncNowBtn" class="action" style="width: 100%; margin-bottom: 4px;">🔄 Sync Google Tasks Now</button>
       <div id="syncStatusText" style="font-size: 0.9em; color: var(--c-accent); text-align: center;"></div>
-      <div style="font-size: 0.75em; opacity: 0.6; text-align: right; margin-top: 4px;">v1.3.2</div>
+      <div style="font-size: 0.75em; opacity: 0.6; text-align: right; margin-top: 4px;">v1.3.3</div>
     </div>
 
     <div class="card">
@@ -188,6 +188,28 @@
       
       const STORAGE_KEY = 'google_tasks_sync_config';
 
+      // Sync results from the background script. This listener stays for the
+      // panel's whole life: the config listener below removes itself after
+      // the first reply, so results used to be dropped and "Syncing..." stuck.
+      let syncStatusTimer = null;
+      function showSyncStatus(text, clearAfterMs) {
+        const statusEl = document.getElementById('syncStatusText');
+        if (!statusEl) return;
+        clearTimeout(syncStatusTimer);
+        statusEl.textContent = text;
+        if (clearAfterMs) {
+          syncStatusTimer = setTimeout(() => {
+            if (statusEl.textContent === text) statusEl.textContent = '';
+          }, clearAfterMs);
+        }
+      }
+      window.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'GTASKS_SYNC_RESULT') {
+          logDebug('Sync result: ' + event.data.message);
+          showSyncStatus(event.data.message, 10000);
+        }
+      });
+
       async function loadConfig() {
         return new Promise((resolve) => {
           let resolved = false;
@@ -204,20 +226,6 @@
           const timeout = setTimeout(fallback, 1000); // 1s fallback to localStorage
           
           const listener = (event) => {
-            if (event.data && event.data.type === 'GTASKS_SYNC_RESULT') {
-              const statusEl = document.getElementById('syncStatusText');
-              if (statusEl) {
-                statusEl.textContent = event.data.message;
-                // clear after 10 seconds
-                setTimeout(() => {
-                  if (statusEl.textContent === event.data.message) {
-                    statusEl.textContent = '';
-                  }
-                }, 10000);
-              }
-              return;
-            }
-
             if (event.data && event.data.type === 'GTASKS_CONFIG_DATA') {
               if (resolved) return;
               resolved = true;
@@ -374,7 +382,11 @@
 
           document.getElementById('syncNowBtn').addEventListener('click', async () => {
             logDebug('Manual Sync requested');
-            document.getElementById('syncStatusText').textContent = 'Syncing...';
+            showSyncStatus('Syncing...');
+            // Fallback if no result message arrives (the sync still runs in the background).
+            syncStatusTimer = setTimeout(() => {
+              showSyncStatus('Sync requested. It runs in the background.', 10000);
+            }, 30000);
             if (PluginAPI && PluginAPI.showSnack) PluginAPI.showSnack({ msg: 'Manual Sync triggered (see background process)', type: 'INFO' });
             config.lastManualSyncRequest = Date.now();
             await saveConfig();
