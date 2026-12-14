@@ -279,6 +279,9 @@ async function pushNewSpTasks(mapping, spTasks, googleIdToSpTask, config, access
       await PluginAPI.updateTask(task.id, { title: embedId(task.title, linkId) });
       spIdToGoogleId.set(task.id, googleTaskId);
       googleIdToSpTask.set(googleTaskId, task);
+      const links = getLinks();
+      links[task.id] = { listId: mapping.googleListId, gId: googleTaskId };
+      saveLinks(links);
       delete pushed[task.id];
       savePushedTasks(pushed);
     } catch (e) {
@@ -287,6 +290,90 @@ async function pushNewSpTasks(mapping, spTasks, googleIdToSpTask, config, access
   }
 
   return count;
+}
+
+// --- Deleting in Google Tasks when a linked task is deleted in Super Productivity ---
+
+// spTaskId -> { listId, gId } for every SP task linked to a Google task.
+// Needed because the taskDelete hook only receives the deleted task's id.
+function getLinks() {
+  try {
+    const s = localStorage.getItem('google_tasks_links');
+    return s ? JSON.parse(s) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveLinks(links) {
+  try {
+    localStorage.setItem('google_tasks_links', JSON.stringify(links));
+  } catch (e) {
+    console.error('Failed to save links', e);
+  }
+}
+
+// Google tasks still to delete, keyed "listId:gId". They are never re-imported,
+// and deleting is retried on every sync until Google confirms it.
+function getPendingDeletes() {
+  try {
+    const s = localStorage.getItem('google_tasks_pending_deletes');
+    return s ? JSON.parse(s) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function savePendingDeletes(pending) {
+  try {
+    localStorage.setItem('google_tasks_pending_deletes', JSON.stringify(pending));
+  } catch (e) {
+    console.error('Failed to save pending deletes', e);
+  }
+}
+
+// Splits "gtask_<listId>_<taskId>" using the known list ids, because list and
+// task ids can themselves contain "_".
+function parseIssueId(issueIdStr, mappings) {
+  if (!issueIdStr || !issueIdStr.startsWith('gtask_')) return null;
+  for (const m of mappings || []) {
+    const prefix = `gtask_${m.googleListId}_`;
+    if (m.googleListId && issueIdStr.startsWith(prefix)) {
+      return { listId: m.googleListId, gId: issueIdStr.slice(prefix.length) };
+    }
+  }
+  const parts = issueIdStr.split('_');
+  return parts.length >= 3 ? { listId: parts[1], gId: parts.slice(2).join('_') } : null;
+}
+
+function rememberLinks(tasks, mappings) {
+  const links = getLinks();
+  for (const t of tasks || []) {
+    const link = parseIssueId(t.issueId || extractId(t.title), mappings);
+    if (link) links[t.id] = link;
+  }
+  saveLinks(links);
+}
+
+async function processPendingDeletes(accessToken) {
+  const pending = getPendingDeletes();
+  let changed = false;
+  for (const [key, link] of Object.entries(pending)) {
+    try {
+      const res = await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${link.listId}/tasks/${link.gId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${accessToken}` }
+      });
+      // 404/410: already gone in Google
+      if (res.ok || res.status === 404 || res.status === 410) {
+        delete pending[key];
+        changed = true;
+      }
+    } catch (e) {
+      console.error('Failed to delete Google Task, will retry', e);
+    }
+  }
+  if (changed) savePendingDeletes(pending);
 }
 
 // --- Sync Logic ---
@@ -323,6 +410,9 @@ async function runSync() {
       console.error('Error fetching archived tasks', e);
     }
     const allSpTasks = [...(spTasks || []), ...(archivedTasks || [])];
+    rememberLinks(allSpTasks, mappings);
+    await processPendingDeletes(accessToken);
+    const pendingDeletes = getPendingDeletes();
     let importedCount = 0;
     let completedCount = 0;
     let pushedCount = 0;
@@ -346,6 +436,9 @@ async function runSync() {
         }
         pageToken = data ? data.nextPageToken : null;
       } while (pageToken);
+
+      // Never re-import tasks that were deleted in Super Productivity
+      items = items.filter(item => !pendingDeletes[`${mapping.googleListId}:${item.id}`]);
 
       // Index existing SP tasks by their Google Task ID for quick parent lookups
       const googleIdToSpTask = new Map();
@@ -551,6 +644,12 @@ async function runSync() {
             isDone: false
           };
 
+          if (createdTaskId) {
+            const links = getLinks();
+            links[createdTaskId] = { listId: mapping.googleListId, gId: item.id };
+            saveLinks(links);
+          }
+
           // Register in allSpTasks and googleIdToSpTask
           allSpTasks.push(newTaskRecord);
           googleIdToSpTask.set(item.id, newTaskRecord);
@@ -639,10 +738,10 @@ PluginAPI.registerHook(PluginAPI.Hooks.TASK_COMPLETE, async (payload) => {
 
   let issueIdStr = extractId(task.title);
 
-  if (issueIdStr && issueIdStr.startsWith('gtask_')) {
-    const parts = issueIdStr.split('_');
-    const googleListId = parts[1];
-    const googleTaskId = parts[2];
+  const parsed = parseIssueId(issueIdStr, (config && config.mappings) || []);
+  if (parsed) {
+    const googleListId = parsed.listId;
+    const googleTaskId = parsed.gId;
 
     try {
       const currentConfig = await getPluginConfig();
@@ -659,6 +758,31 @@ PluginAPI.registerHook(PluginAPI.Hooks.TASK_COMPLETE, async (payload) => {
       console.error('Failed to update Google Task', e);
     }
   }
+});
+
+PluginAPI.registerHook(PluginAPI.Hooks.TASK_DELETE, async (payload) => {
+  const ids = payload ? (payload.taskIds || (payload.taskId ? [payload.taskId] : [])) : [];
+  if (ids.length === 0) return;
+
+  const links = getLinks();
+  const pending = getPendingDeletes();
+  let found = 0;
+  for (const id of ids) {
+    const link = links[id];
+    if (!link) continue;
+    pending[`${link.listId}:${link.gId}`] = link;
+    delete links[id];
+    found++;
+  }
+  if (found === 0) return;
+  saveLinks(links);
+  savePendingDeletes(pending);
+
+  const hasToken = await refreshAccessToken();
+  if (!hasToken) return; // retried on the next sync
+  const currentConfig = await getPluginConfig();
+  await processPendingDeletes(currentConfig.accessToken);
+  PluginAPI.showSnack({ msg: found === 1 ? 'Google Task deleted' : `${found} Google Tasks deleted`, type: 'SUCCESS' });
 });
 
 let lastSyncTime = 0;
